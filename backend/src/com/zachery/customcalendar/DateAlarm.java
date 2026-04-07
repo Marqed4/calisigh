@@ -2,25 +2,21 @@ package com.zachery.customcalendar;
 
 import java.time.LocalDateTime;
 import java.util.PriorityQueue;
-import java.io.FileWriter;
+import java.util.ArrayList;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.time.Duration;
+import java.io.FileWriter;
 import java.util.Scanner;
-
-/*
-todo
-Implement SQL Lite in app database for alarms instead of records by text file
-Possibly have a List<Map<LocalDateTime, Map<String, String>>> Yea... nightmare fuel.
-*/
+import java.util.List;
 
 public class DateAlarm
 {
-    //List of lists includes LocalDateTime(s) & notification information
     PriorityQueue<AlarmRecord> alarmDataQueue = new PriorityQueue<>();
+    List<AlarmRecord> alarmDataList = new ArrayList<>();
 
-    //Creates a DataAlarm Object
-    //Notification String data format: LocalDateTime|&^Title|&^Description (Key: |&^ = Seperation)
+    private Thread alarmThread = null;
+
     public DateAlarm() throws IOException 
     {
         Scanner scan = getAllNotificationData();
@@ -30,16 +26,20 @@ public class DateAlarm
             String line = scan.nextLine();
             String[] parts = line.split("\\|&\\^");
 
+            String title = parts[1].replace("<NL>", "\n");
+            String desc  = (parts.length > 2 ? parts[2] : "").replace("<aNL>", "\n");
+
             AlarmRecord alarm = new AlarmRecord(
-            LocalDateTime.parse(parts[0]),
-            parts[1],
-            parts.length > 2 ? parts[2] : ""
+                LocalDateTime.parse(parts[0]),
+                title,
+                desc
             );
 
             alarmDataQueue.add(alarm);
         }
 
-        // Remove all of the expired alarms
+        alarmDataList = new ArrayList<>(alarmDataQueue);
+
         while (!alarmDataQueue.isEmpty()) 
         {
             AlarmRecord next = alarmDataQueue.peek();
@@ -53,33 +53,59 @@ public class DateAlarm
         }
     }
 
-
     public void setAlarm(LocalDateTime time, String title, String desc) throws IOException 
     {
-        //Add alarm data to current Queue
-        alarmDataQueue.add(new AlarmRecord(time, title, desc));
+        String safeTitle = title.replace("\n", "<NL>");
+        String safeDesc = desc.replace("\n", "<aNL>");
 
-        //Add alarm data to notifications.txt
+        AlarmRecord alarm = new AlarmRecord(time, title, desc);
+        alarmDataQueue.add(alarm);
+        alarmDataList.add(alarm);
+
         try (FileWriter fw = new FileWriter(SystemDirectory.ObtainFile("notifications/notifications.txt"), true);
         PrintWriter pw = new PrintWriter(fw)) 
         {
             pw.print(time + "|&^");
-            pw.print(title + "|&^");
-            pw.print(desc + "\n");
+            pw.print(safeTitle + "|&^");
+            pw.print(safeDesc + "\n");
+        }
+
+        checkAlarm();
+    }
+
+    public void removeAlarm(LocalDateTime time) throws IOException
+    {
+        alarmDataQueue.removeIf(a -> a.time().equals(time));
+        alarmDataList.removeIf(a -> a.time().equals(time));
+
+        java.io.File file = SystemDirectory.ObtainFile("notifications/notifications.txt");
+        List<String> lines = new ArrayList<>();
+
+        try (Scanner scan = new Scanner(file)) {
+            while (scan.hasNextLine()) {
+                String line = scan.nextLine();
+                String[] parts = line.split("\\|&\\^");
+                if (!LocalDateTime.parse(parts[0]).equals(time)) {
+                    lines.add(line);
+                }
+            }
+        }
+
+        try (PrintWriter pw = new PrintWriter(file)) {
+            for (String line : lines) {
+                pw.println(line);
+            }
         }
     }
 
-    public void removeAlarm(LocalDateTime time) 
+    public void checkAlarm()
     {
-        //todo
-        //remove the alarm info from the notifications.txt
-        alarmDataQueue.removeIf(now -> now.time().equals(time));
-    }
+        if (alarmThread != null && alarmThread.isAlive())
+        {
+            alarmThread.interrupt();
+        }
 
-    //checkAlarm should be called when the application is started. From there it remains a background process.
-    public void checkAlarm() throws InterruptedException 
-    {
-        Thread thread = new Thread(() -> 
+        alarmThread = new Thread(() -> 
         {
             while (!alarmDataQueue.isEmpty()) 
             {
@@ -94,7 +120,6 @@ public class DateAlarm
                         Thread.sleep(delay * 1000);
                     }
 
-                    //Fire the CANNONS
                     AlarmRecord CANNON = alarmDataQueue.poll();
                     new AlarmActivation
                     (
@@ -106,8 +131,8 @@ public class DateAlarm
                 } 
                 catch (InterruptedException e) 
                 {
-                    Thread.currentThread().interrupt();
-                    break;
+                    Thread.interrupted();
+                    continue;
                 } 
                 catch (Exception e) 
                 {
@@ -117,11 +142,10 @@ public class DateAlarm
             }
         });
 
-        thread.start();
+        alarmThread.setDaemon(true);
+        alarmThread.start();
     }
-    
 
-    //Helper Functions
     private Scanner getAllNotificationData() throws IOException 
     {
         java.io.File file = SystemDirectory.ObtainFile("notifications/notifications.txt");
@@ -132,37 +156,4 @@ public class DateAlarm
         }
         return new Scanner(file);
     }
-
-    //Legacy Helpers
-
-    // private PrintWriter getPrintWriter() throws IOException  
-    // {
-    //     return new PrintWriter(SystemDirectory.ObtainFile("notifications/notifications.txt"));
-    // }
-
-    /* <---- ALARM DATA ----> */
-    // private String getAlarmTime(String line)
-    // {
-    //     int div1 = line.indexOf("|&^");
-    //     return line.substring(0, div1);
-    // }
-
-    // private String getTitle(String line)
-    // {
-    //     int div1 = line.indexOf("|&^");
-    //     int div2 = line.indexOf("|&^", div1 + 3);
-    //     return line.substring(div1 + 3, div2);
-    // }
-
-    // private String getDesc(String line)
-    // {
-    //     int div1 = line.indexOf("|&^");
-    //     int div2 = line.indexOf("|&^", div1 + 3);
-    //     return line.substring(div2 + 3);
-    // }
 }
-
-//Notification Examples (Ignore "No. ")
-//1. 2026-20-02T17:05:00|&^Homework|&^Essentials of Software Engineering Chapter 6 Reading
-//2. 2026-24-03T17:05:00|&^Homework|&^Essentials of Software Engineering Chapter 12 Reading
-//2. 2026-26-03T17:05:00|&^Homework|&^CISC 3810/7510: Database Systems: Database Design

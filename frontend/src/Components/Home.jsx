@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import WinterBackground from "../resources/assets/images/Winter Forest.gif";
+import WinterBackground from "../resources/assets/images/Backgrounds/Winter Forest.gif";
+import FallBackground from "../resources/assets/images/Backgrounds/Fall Forest.gif";
 import MonthYearDisplay from "./MonthYearDisplay.jsx";
 import CalendarGrid from "./CalendarGrid.jsx";
 import Sidebar from "./Sidebar.jsx";
@@ -29,6 +30,19 @@ export default function Home() {
       setAlarms(data);
     } catch (err) {
       console.error("Failed to load alarms:", err);
+    }
+  }
+
+  async function deleteAlarm(alarm) {
+    try {
+      await fetch("http://localhost:4567/api/alarms", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ time: alarm.time }),
+      });
+      loadAlarms();
+    } catch (err) {
+      console.error("Failed to delete alarm:", err);
     }
   }
 
@@ -93,6 +107,7 @@ export default function Home() {
             currentDate={currentDate}
             alarms={alarms}
             onDayClick={openAlarmWindow}
+            onDeleteAlarm={deleteAlarm}
             gridSize={gridSize}
           />
         </main>

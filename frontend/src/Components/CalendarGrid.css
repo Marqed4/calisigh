@@ -7,6 +7,7 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  margin-bottom: 60px;
 }
 
 .day {
@@ -26,6 +27,14 @@
   display: block;
 }
 
+.day-number-img {
+  height: 25px;
+  margin-left: -25px;
+  margin-bottom: -5px;
+  width: auto;
+  display: block;
+}
+
 .day-cell {
   width: 100%;
   min-height: 0;
@@ -36,13 +45,23 @@
   padding: 4px;
   cursor: pointer;
   position: relative;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .day-cell:hover {
   background: #2a2a2a;
   border-color: #444;
   transition: 0.15s ease;
+}
+
+.day-cell::-webkit-scrollbar {
+  width: 2px;
+}
+
+.day-cell::-webkit-scrollbar-thumb {
+  background: rgb(0, 0, 0);
+  border-radius: 5px;
 }
 
 .day-number {
@@ -88,4 +107,16 @@
 .alarm-time {
   font-size: 0.6rem;
   color: rgba(255, 255, 255, 0.7);
+}
+
+.alarm-delete {
+  height: 15px;
+  width: auto;
+  cursor: pointer;
+  align-self: flex-end;
+  opacity: 0.8;
+}
+
+.alarm-delete:hover {
+  opacity: 1;
 }
