@@ -1,16 +1,17 @@
 import { useState, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import SettingsGif from "../resources/assets/images/ShapesSigns/Settings.gif?url";
+import Settings from "../resources/assets/images/ShapesSigns/Settings.gif?url";
 import WinterBackground from "../resources/assets/images/Backgrounds/Winter Forest.gif";
 import FallBackground from "../resources/assets/images/Backgrounds/Fall Forest.gif";
 import SpringBackground from "../resources/assets/images/Backgrounds/Spring Forest.gif";
 import SummerBackground from "../resources/assets/images/Backgrounds/Summer Forest.gif";
 import MonthYearDisplay from "./MonthYearDisplay.jsx";
+import ViewYears from "./ViewYears.jsx";
 import CalendarGrid from "./CalendarGrid.jsx";
 import Sidebar from "./Sidebar.jsx";
 import "./MonthYearDisplay.css";
+import ".//ViewYears.css"
 import "./Home.css";
 
 const BG_MAP = {
@@ -20,12 +21,37 @@ const BG_MAP = {
   summer: SummerBackground,
 };
 
+async function openWindow(label, url, options = {}) {
+  console.log("openWindow called", label);
+  try {
+    const existing = await WebviewWindow.getByLabel(label);
+    if (existing) {
+      await existing.show();
+      await existing.setFocus();
+      return;
+    }
+    const win = new WebviewWindow(label, {
+      url,
+      resizable: false,
+      center: true,
+      parent: "main",
+      ...options,
+    });
+    win.once("tauri://error", (e) => console.error(`${label} error:`, e));
+    win.once("tauri://created", () => console.log(`${label} created`));
+  } catch (err) {
+    console.error(`Failed to open ${label}:`, err);
+  }
+}
+
 export default function Home() {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [alarms, setAlarms] = useState([]);
   const [gridSize, setGridSize] = useState(0);
+  const [isYearView, setIsYearView] = useState(false);
+  const Main = useRef(null);
+
   const [bg, setBg] = useState(BG_MAP[localStorage.getItem("calisigh-bg") ?? "fall"]);
-  const mainRef = useRef(null);
 
   useEffect(() => {
     const onFocus = () => setBg(BG_MAP[localStorage.getItem("calisigh-bg") ?? "fall"]);
@@ -45,8 +71,8 @@ export default function Home() {
   }, []);
 
   function updateSize() {
-    if (mainRef.current) {
-      const { width, height } = mainRef.current.getBoundingClientRect();
+    if (Main.current) {
+      const { width, height } = Main.current.getBoundingClientRect();
       const navHeight = document.querySelector(".top-nav")?.getBoundingClientRect().height ?? 55;
       setGridSize(Math.min(width, height - navHeight));
     }
@@ -75,51 +101,26 @@ export default function Home() {
     }
   }
 
+  async function openAlarmWindow(date) {
+    if (!date) return;
+    await openWindow("add-alarm", `/add-alarm?day=${date.getDate()}&month=${currentDate.getMonth() + 1}&year=${currentDate.getFullYear()}`);
+  }
+
   async function openEditWindow(alarm) {
     const dt = new Date(alarm.time);
-    const day = dt.getDate();
-    const month = dt.getMonth() + 1;
-    const year = dt.getFullYear();
-    const time = alarm.time.slice(11, 16);
     const query = new URLSearchParams({
       id: alarm.time,
       title: alarm.title,
       desc: alarm.desc ?? "",
-      day, month, year, time,
+      day: dt.getDate(),
+      month: dt.getMonth() + 1,
+      year: dt.getFullYear(),
+      time: alarm.time.slice(11, 16),
     }).toString();
-    try {
-      const existing = await WebviewWindow.getByLabel("view-edit-alarm");
-      if (existing) await existing.close();
-      const win = new WebviewWindow("view-edit-alarm", {
-        url: `/view-edit-alarm?${query}`,
-        title: "Edit Alarm",
-        width: 320,
-        height: 310,
-        resizable: false,
-        alwaysOnTop: true,
-      });
-      win.once("tauri://error", (e) => console.error("WebviewWindow error:", e));
-    } catch (err) {
-      console.error("openEditWindow failed:", err);
-    }
+    await openWindow("view-edit-alarm", `/view-edit-alarm?${query}`);
   }
 
-  const openSettingsWindow = async () => {
-    try {
-      const existing = await WebviewWindow.getByLabel("view-settings");
-      if (existing) { await existing.setFocus(); return; }
-      new WebviewWindow("view-settings", {
-        url: "/view-settings",
-        title: "Settings",
-        width: 320,
-        height: 340,
-        resizable: false,
-        alwaysOnTop: true,
-      });
-    } catch (err) {
-      console.error("openSettingsWindow failed:", err);
-    }
-  };
+  const openSettingsWindow = () => openWindow("view-settings", "/view-settings", { title: "Settings" });
 
   function changeMonth(offset) {
     const newDate = new Date(currentDate);
@@ -138,40 +139,41 @@ export default function Home() {
     return days;
   }
 
-  async function openAlarmWindow(date) {
-    if (!date) return;
-    try {
-      await invoke("open_alarm_window", {
-        day: date.getDate(),
-        month: currentDate.getMonth() + 1,
-        year: currentDate.getFullYear(),
-      });
-    } catch (err) {
-      console.error("Failed to open alarm window:", err);
-    }
-  }
-
   const calendarDays = getCalendarDays(currentDate);
 
   return (
     <div className="background-wrapper" style={{ backgroundImage: `url(${bg})` }}>
       <div className="app-container">
         <Sidebar currentDate={currentDate} calendarDays={calendarDays} />
-        <main className="main" ref={mainRef}>
-          <MonthYearDisplay
-            currentDate={currentDate}
-            onPrev={() => changeMonth(-1)}
-            onNext={() => changeMonth(1)}
-          />
-          <CalendarGrid
-            calendarDays={calendarDays}
-            currentDate={currentDate}
-            alarms={alarms}
-            onDayClick={openAlarmWindow}
-            onDeleteAlarm={deleteAlarm}
-            onEditAlarm={openEditWindow}
-            gridSize={gridSize}
-          />
+        <main className="main" ref={Main}>
+          {isYearView ? (
+            <ViewYears
+                currentDate={currentDate}
+                  onToggleYearView={() => setIsYearView(false)}
+                  onSelectYear={(year) => {
+                    setCurrentDate(new Date(year, 0, 1));
+                    setIsYearView(false);
+                  }}
+                />
+          ) : (
+            <>
+              <MonthYearDisplay
+                currentDate={currentDate}
+                onPrev={() => changeMonth(-1)}
+                onNext={() => changeMonth(1)}
+                viewYears={() => setIsYearView(true)}
+              />
+              <CalendarGrid
+                calendarDays={calendarDays}
+                currentDate={currentDate}
+                alarms={alarms}
+                onDayClick={openAlarmWindow}
+                onDeleteAlarm={deleteAlarm}
+                onEditAlarm={openEditWindow}
+                gridSize={gridSize}
+              />
+            </>
+          )}
         </main>
         <a
           className="settings-link"
@@ -179,7 +181,7 @@ export default function Home() {
           onClick={(e) => { e.preventDefault(); openSettingsWindow(); }}
           style={{ cursor: "pointer" }}
         >
-          <img src={SettingsGif} className="settings-header" alt="Settings" />
+          <img src={Settings} className="settings-header" alt="Settings" />
         </a>
       </div>
     </div>
