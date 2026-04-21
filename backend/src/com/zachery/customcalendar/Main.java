@@ -1,6 +1,8 @@
 package com.zachery.customcalendar;
 
 import java.time.LocalDateTime;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -15,8 +17,14 @@ import static spark.Spark.put;
 
 public class Main
 {
+    public static final AtomicBoolean alarmFiring = new AtomicBoolean(false);
+    public static final AtomicReference<String> firingTitle = new AtomicReference<>("");
+    public static final AtomicReference<String> firingDesc  = new AtomicReference<>("");
+
     public static void main(String[] args) throws Exception
     {
+        String iconPath = SystemDirectory.Directory("resources/assets/images/icon.ico").getAbsolutePath();
+        registerAppForToasts("com.zachery.calisigh", "Calisigh", iconPath);
         SystemDirectory.seedDefaultSounds();
 
         System.out.println("Starting...");
@@ -63,6 +71,24 @@ public class Main
         options("/*", (req, res) -> {
             res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE");
             return "OK";
+        });
+
+        // Alarm firing state endpoints
+        get("/api/alarms/firing", (req, res) -> {
+            res.type("application/json");
+            return gson.toJson(new FiringResponse(
+                alarmFiring.get(),
+                firingTitle.get(),
+                firingDesc.get()
+            ));
+        });
+
+        delete("/api/alarms/firing", (req, res) -> {
+            res.type("application/json");
+            alarmFiring.set(false);
+            firingTitle.set("");
+            firingDesc.set("");
+            return gson.toJson(new MessageResponse("Firing cleared."));
         });
 
         get("/api/alarms", (req, res) -> {
@@ -184,6 +210,30 @@ public class Main
             }
         });
 
+        get("/api/sounds/volume", (req, res) -> {
+            res.type("application/json");
+            try {
+                return gson.toJson(new VolumeResponse(alarmSounds.getVolume()));
+            } catch (Exception e) {
+                e.printStackTrace();
+                res.status(500);
+                return "{\"error\": \"" + e.getMessage() + "\"}";
+            }
+        });
+
+        post("/api/sounds/volume", (req, res) -> {
+            res.type("application/json");
+            try {
+                VolumeRequest body = gson.fromJson(req.body(), VolumeRequest.class);
+                alarmSounds.setVolume(body.volume);
+                return gson.toJson(new MessageResponse("Volume set."));
+            } catch (Exception e) {
+                e.printStackTrace();
+                res.status(500);
+                return gson.toJson(new MessageResponse("Failed: " + e.getMessage()));
+            }
+        });
+
         post("/api/sounds/play", (req, res) -> {
             res.type("application/json");
             try {
@@ -201,6 +251,9 @@ public class Main
             res.type("application/json");
             try {
                 alarmSounds.stopSound();
+                alarmFiring.set(false);
+                firingTitle.set("");
+                firingDesc.set("");
                 return gson.toJson(new MessageResponse("Sound stopped."));
             } catch (Exception e) {
                 e.printStackTrace();
@@ -270,9 +323,57 @@ public class Main
         String sourcePath, name;
     }
 
+    static class VolumeRequest
+    {
+        float volume;
+    }
+
+    static class VolumeResponse
+    {
+        float volume;
+        VolumeResponse(float v) { this.volume = v; }
+    }
+
     static class MessageResponse
     {
         String message;
         MessageResponse(String msg) { this.message = msg; }
+    }
+
+    static class FiringResponse
+    {
+        boolean firing;
+        String title;
+        String desc;
+        FiringResponse(boolean firing, String title, String desc)
+        {
+            this.firing = firing;
+            this.title  = title;
+            this.desc   = desc;
+        }
+    }
+
+    private static void registerAppForToasts(String aumid, String displayName, String iconPath)
+    {
+        try
+        {
+            String regPath = "HKCU\\Software\\Classes\\AppUserModelId\\" + aumid;
+
+            Runtime.getRuntime().exec(new String[]{
+                "reg", "add", regPath,
+                "/v", "DisplayName", "/t", "REG_SZ", "/d", displayName, "/f"
+            }).waitFor();
+
+            Runtime.getRuntime().exec(new String[]{
+                "reg", "add", regPath,
+                "/v", "IconUri", "/t", "REG_SZ", "/d", iconPath, "/f"
+            }).waitFor();
+
+            System.out.println("App registered for toasts: " + aumid);
+        }
+        catch (Exception e)
+        {
+            System.err.println("Failed to register app: " + e.getMessage());
+        }
     }
 }
