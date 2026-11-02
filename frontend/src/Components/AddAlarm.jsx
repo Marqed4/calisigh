@@ -1,13 +1,15 @@
 import { useState, useEffect, useRef } from "react";
-import { emit } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getBackground } from "./backgrounds.js";
-import { repeatIsos } from "./alarmUtils.js";
-import "./AddAlarm.css";
-import "./ViewEditAlarm.css"; /* reuses the repeat toggle + panel styles */
+import HighlightInput from "./HighlightInput.jsx";
+import PicturePicker from "./PicturePicker.jsx";
+import PresetSelect, { usePresets } from "./PresetSelect.jsx";
+import { alarms, marks } from "../lib/api.js";
+import { closeThisWindow, finishAlarmEdit } from "../lib/windows.js";
+import { getBackground } from "../lib/backgrounds.js";
+import { repeatIsos } from "../lib/alarmUtils.js";
+import { formatTotals, sumAmounts } from "../lib/money.js";
+import "./AlarmWindow.css";
 
 export default function AddAlarm() {
-  // Pull the date from the query params passed when the window was opened
   const params = new URLSearchParams(window.location.search);
   const day = params.get("day");
   const month = params.get("month");
@@ -19,18 +21,31 @@ export default function AddAlarm() {
   const [error, setError] = useState("");
   const [repeatMode, setRepeatMode] = useState("none"); // none | weekly | yearly
   const [endDate, setEndDate] = useState("");
+  const [imagePath, setImagePath] = useState("");
+  const [presetId, setPresetId] = useState("");
+  const [bookmarked, setBookmarked] = useState(false);
   const titleRef = useRef(null);
+  const presets = usePresets();
 
+  const typedTotal = formatTotals(sumAmounts([{ title, desc }]));
   const bg = getBackground();
 
   useEffect(() => { titleRef.current?.focus(); }, []);
 
+  /* A preset only fills the title and text that are still empty */
+  function choosePreset(id, preset) {
+    setPresetId(id);
+    if (!preset) return;
+    if (!title && preset.title) setTitle(preset.title);
+    if (!desc && preset.desc) setDesc(preset.desc);
+  }
+
   async function post(iso) {
-    await fetch("http://localhost:4567/api/alarms", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ time: iso, title, desc }),
-    });
+    const res = await alarms.create({ time: iso, title, desc, imageSource: imagePath });
+    if (presetId || bookmarked) {
+      const { id } = await res.json();
+      if (id) await marks.set(id, { bookmarked, preset: presetId });
+    }
   }
 
   async function saveAlarm() {
@@ -43,7 +58,6 @@ export default function AddAlarm() {
       return;
     }
 
-    // Build the ISO timestamp from the date params and the time input
     const iso = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${time}:00`;
 
     try {
@@ -53,19 +67,17 @@ export default function AddAlarm() {
           await post(next);
         }
       }
-      // Tell Home.jsx to reload its alarms, then close this window
-      await emit("alarm-saved");
-      await getCurrentWindow().close();
+      await finishAlarmEdit();
     } catch (err) {
       setError("Failed to save alarm. Is the server running?");
     }
   }
 
   async function handleCancel() {
-    await getCurrentWindow().close();
+    await closeThisWindow();
   }
 
-  /* Enter saves (except inside the description box), Esc cancels */
+  /* Enter saves (not in the description box), Esc cancels */
   function handleKeyDown(e) {
     if (e.key === "Escape") handleCancel();
     else if (e.key === "Enter" && e.target.tagName !== "TEXTAREA" && e.target.tagName !== "BUTTON") {
@@ -76,50 +88,65 @@ export default function AddAlarm() {
 
   return (
     <>
-      <div className="alarm-background" style={{ backgroundImage: `url(${bg})` }} />
+      <div className="window-bg" style={{ backgroundImage: `url(${bg})` }} />
       <div className="alarm-window" onKeyDown={handleKeyDown}>
         <h2>Add Alarm</h2>
-        <p>{`${month}/${day}/${year}`}</p>
-        {error && <p className="alarm-error">{error}</p>}
-        <input
+        <p className="alarm-window-date">{`${month}/${day}/${year}`}</p>
+        {error && <p className="form-error">{error}</p>}
+        <HighlightInput
           ref={titleRef}
-          type="text"
+          className="input"
           placeholder="Title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
         />
-        <textarea
+        <HighlightInput
+          multiline
+          className="input"
           placeholder="Description"
           value={desc}
           onChange={(e) => setDesc(e.target.value)}
         />
+        {typedTotal && <p className="alarm-money-total">Amounts here add up to {typedTotal}</p>}
         <input
+          className="input"
           type="time"
           value={time}
           onChange={(e) => setTime(e.target.value)}
         />
 
-        <div className="alarm-repeat-toggle">
+        <PresetSelect presets={presets} value={presetId} onChange={choosePreset} />
+
+        <label className="alarm-check">
+          <input type="checkbox" checked={bookmarked} onChange={(e) => setBookmarked(e.target.checked)} />
+          Bookmark this event
+        </label>
+
+        <PicturePicker path={imagePath} onChange={setImagePath} />
+
+        <div className="segmented" role="tablist" aria-label="Repeat">
           {[["none", "No repeat"], ["weekly", "Weekly"], ["yearly", "Yearly"]].map(([mode, label]) => (
             <button
               key={mode}
               type="button"
-              className={`repeat-mode-btn ${repeatMode === mode ? "repeat-mode-btn--active" : ""}`}
+              role="tab"
+              aria-selected={repeatMode === mode}
+              className={`segmented-btn${repeatMode === mode ? " segmented-active" : ""}`}
               onClick={() => setRepeatMode(mode)}
             >{label}</button>
           ))}
         </div>
 
         {repeatMode !== "none" && (
-          <div className="alarm-duplicate-panel">
-            <p className="alarm-duplicate-label">Repeat until</p>
-            <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+          <div className="alarm-repeat-panel">
+            <p className="alarm-repeat-label">Repeat until</p>
+            <input className="input" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
           </div>
         )}
 
         <div className="alarm-buttons">
-          <button onClick={saveAlarm}>Save</button>
-          <button onClick={handleCancel}>Cancel</button>
+          <button className="btn btn-primary" onClick={saveAlarm}>Save</button>
+          <button className="btn" onClick={handleCancel}>Cancel</button>
         </div>
       </div>
     </>
